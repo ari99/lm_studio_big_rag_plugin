@@ -2,6 +2,8 @@
 
 A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can index and search through gigabytes or even terabytes (not tested) of document data. Hosted here: [ari99/lm_studio_big_rag_plugin](https://github.com/ari99/lm_studio_big_rag_plugin) on GitHub.
 
+[![build-test](https://github.com/dimag0g/lm_studio_big_rag_plugin/actions/workflows/ci.yml/badge.svg?branch=main&job=build-test)](https://github.com/dimag0g/lm_studio_big_rag_plugin/actions/workflows/ci.yml)
+
 ## Features
 
 - **Massive Scale**: Designed to handle large document collections (GB to TB scale)
