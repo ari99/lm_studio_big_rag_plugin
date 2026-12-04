@@ -11,6 +11,7 @@ A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can in
 - **OCR Support**: Optional OCR for image files using Tesseract
 - **Vector Search**: Uses Vectra with sharded indexes for efficient vector storage and retrieval (avoids single-file size limits)
 - **Incremental Indexing**: Automatically detects and skips already-indexed files
+- **Rescan cleanup**: Removes embeddings for files absent from the scan, including excluded files and files under unavailable roots
 - **Concurrent Processing**: Configurable concurrency for optimal performance
 - **Persistent Storage**: Vector embeddings are stored locally and persist across sessions
 
@@ -136,7 +137,7 @@ The plugin provides the following configuration options:
 
 ### Required Settings
 
-- **Documents Directory**: Root directory containing your documents (read access required). Multiple roots are supported — separate them with commas or put each on its own line. Example: `/docs/a, /docs/b`. Missing paths are skipped with a warning.
+- **Documents Directory**: Root directory containing your documents (read access required). Multiple roots are supported — separate them with commas or put each on its own line. Example: `/docs/a, /docs/b`. Unavailable paths are skipped with a warning.
 - **Vector Store Directory**: Where the vector database will be stored (read/write access required)
 
 ### Embedding model
@@ -160,7 +161,7 @@ The plugin provides the following configuration options:
 
 ### File indexing filters
 
-- **Exclude filename patterns**: Optional globs (one per line) matched against paths relative to the Documents Directory. Example: `*.png`, `node_modules/**`, `target/**`. Applied after the extension gate; does not remove chunks already in the vector store.
+- **Exclude filename patterns**: Optional globs (one per line) matched against paths relative to the Documents Directory. Example: `*.png`, `node_modules/**`, `target/**`. Applied after the extension gate; existing chunks for excluded files are removed on rescan.
 - **Additional plain-text extensions**: See [Additional plain-text extensions](#additional-plain-text-extensions-user-configured) above. Configured in the same sidebar block; files matching listed extensions are read as UTF-8 plain text and chunked like `.txt`.
 
 CLI equivalents: `BIG_RAG_EXCLUDE_PATTERNS` and `BIG_RAG_ADDITIONAL_EXTENSIONS` (semicolon-separated for env vars).
@@ -170,6 +171,8 @@ CLI equivalents: `BIG_RAG_EXCLUDE_PATTERNS` and `BIG_RAG_ADDITIONAL_EXTENSIONS` 
 - **Manual Reindex Trigger** (toggle): Turn ON, then send a chat message to run indexing. It does **not** auto-reset — turn it OFF again when finished, or every subsequent chat with the plugin enabled will reindex.
 - **Skip Previously Indexed Files** (default: true): When Manual Reindex is on, skip unchanged files (hash match). Turn this OFF for a full rebuild of every file.
 - **Automatic First-Run**: If the vector store is empty, the plugin automatically indexes the configured documents the first time any chat message is processed—no manual input is required.
+
+Rescanning removes chunks for every file not found by the scan, including files in unavailable or removed document roots and files omitted because of scan errors or changed filters. Ensure all intended roots are accessible before rescanning.
 
 ## Usage
 

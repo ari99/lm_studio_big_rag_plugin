@@ -157,6 +157,13 @@ export class IndexManager {
       }
 
       this.options.abortSignal?.throwIfAborted();
+      const scannedPaths = new Set(files.map((file) => path.resolve(file.path)));
+      const stalePaths = [...fileInventory.keys()].filter(
+        (filePath) => !scannedPaths.has(path.resolve(filePath)),
+      );
+      if (stalePaths.length > 0) {
+        await vectorStore.deleteByFilePaths(stalePaths);
+      }
 
       console.log(
         `Found ${files.length} files to process` +
