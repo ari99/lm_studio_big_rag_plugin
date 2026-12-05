@@ -38,7 +38,7 @@ function toPosixRelativePath(root: string, fullPath: string): string {
 
 /**
  * Recursively scan a list of root directories for supported files.
- * Missing roots are skipped with a warning; overlapping files (same resolved
+ * Unavailable roots are skipped with a warning; overlapping files (same resolved
  * absolute path reached from multiple roots) are deduplicated.
  */
 export async function scanDirectory(
@@ -122,15 +122,15 @@ export async function scanDirectory(
   for (const documentRoot of roots) {
     try {
       await fs.promises.access(documentRoot, fs.constants.R_OK);
-    } catch (err: any) {
-      if (err?.code === "ENOENT") {
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES" || code === "EPERM") {
         console.warn(
-          `[Scanner] Documents directory does not exist, skipping: ${documentRoot}. ` +
-            "Check the path (e.g. spelling and that the folder exists).",
+          `[Scanner] Documents directory unavailable, skipping: ${documentRoot} (${code}).`,
         );
         continue;
       }
-      throw err;
+      throw error;
     }
     await walk(documentRoot, documentRoot);
   }

@@ -206,6 +206,19 @@ export class VectorStore {
   }
 
   /**
+   * Delete all chunks for the given source paths across all shards.
+   */
+  async deleteByFilePaths(filePaths: string[]): Promise<void> {
+    const resolvedPaths = new Set(filePaths.map((filePath) => path.resolve(filePath)));
+    return this.deleteChunksMatching(
+      (metadata: ChunkMetadata): boolean =>
+        typeof metadata.filePath === "string" &&
+        resolvedPaths.has(path.resolve(metadata.filePath)),
+      `${filePaths.length} unscanned file paths`,
+    );
+  }
+
+  /**
    * Delete chunks for a source path whose fileHash is not `keepFileHash`.
    * Used after a successful add so a failed write cannot wipe the prior index.
    */
@@ -241,10 +254,11 @@ export class VectorStore {
     predicate: (metadata: ChunkMetadata) => boolean,
     logLabel: string,
   ): Promise<void> {
-    const lastDir = this.shardDirs[this.shardDirs.length - 1];
+    
     this.updateMutex = this.updateMutex.then(async () => {
+      const lastDir = this.shardDirs[this.shardDirs.length - 1];
       for (const dir of this.shardDirs) {
-        const shard = this.openShard(dir);
+        const shard = (dir === lastDir && this.activeShard) ? this.activeShard : this.openShard(dir);
         const items = await shard.listItems();
         const toDelete = items.filter((item) => {
           const metadata = item.metadata as ChunkMetadata | undefined;
