@@ -1,7 +1,5 @@
-import { type LMStudioClient } from "@lmstudio/sdk";
 import * as fs from "fs";
 import pdfParse from "pdf-parse";
-import { createWorker } from "tesseract.js";
 import { PNG } from "pngjs";
 
 const MIN_TEXT_LENGTH = 50;
@@ -21,8 +19,8 @@ interface ExtractedOcrImage {
 }
 
 export type PdfFailureReason =
-  | "pdf.lmstudio-error"
-  | "pdf.lmstudio-empty"
+  | "pdf.pdfjs-error"
+  | "pdf.pdfjs-empty"
   | "pdf.pdfparse-error"
   | "pdf.pdfparse-empty"
   | "pdf.ocr-disabled"
@@ -30,7 +28,20 @@ export type PdfFailureReason =
   | "pdf.ocr-render-error"
   | "pdf.ocr-empty";
 
-type PdfParseStage = "lmstudio" | "pdf-parse" | "ocr";
+type PdfParseStage = "pdfjs" | "pdf-parse" | "ocr";
+
+type OcrWorker = {
+  recognize: (image: Buffer | string) => Promise<{ data: { text: string } }>;
+  terminate: () => Promise<unknown>;
+};
+
+type PdfJsTextItem = {
+  str?: string;
+};
+
+type PdfJsLoadingTask = ReturnType<PdfJsModule["getDocument"]>;
+type PdfJsDocument = Awaited<PdfJsLoadingTask["promise"]>;
+
 class ImageDataTimeoutError extends Error {
   constructor(objId: string) {
     super(`Timed out fetching image data for ${objId}`);
@@ -63,74 +74,93 @@ type StageResult = PdfParserSuccess | PdfParserFailure;
 
 let cachedPdfjsLib: PdfJsModule | null = null;
 
-async function getPdfjsLib() {
+async function getPdfjsLib(): Promise<PdfJsModule> {
   if (!cachedPdfjsLib) {
     cachedPdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
   }
   return cachedPdfjsLib;
 }
 
-async function tryLmStudioParser(filePath: string, client: LMStudioClient): Promise<StageResult> {
-  const maxRetries = 2;
-  const fileName = filePath.split("/").pop() || filePath;
+async function createOcrWorker(): Promise<OcrWorker> {
+  const { createWorker } = await import("tesseract.js");
+  return createWorker("eng");
+}
 
-  for (let attempt = 1; attempt <= maxRetries; attempt++) {
-    try {
-      const fileHandle = await client.files.prepareFile(filePath);
-      const result = await client.files.parseDocument(fileHandle, {
-        onProgress: (progress) => {
-          if (progress === 0 || progress === 1) {
-            console.log(
-              `[PDF Parser] (LM Studio) Processing ${fileName}: ${(progress * 100).toFixed(0)}%`,
-            );
-          }
-        },
-      });
-
-      const cleaned = cleanText(result.content);
-      if (cleaned.length >= MIN_TEXT_LENGTH) {
-        return {
-          success: true,
-          text: cleaned,
-          stage: "lmstudio",
-        };
+function pageTextFromContent(items: ReadonlyArray<PdfJsTextItem | unknown>): string {
+  const parts: string[] = [];
+  for (const item of items) {
+    if (item !== null && typeof item === "object" && "str" in item) {
+      const textItem = item as PdfJsTextItem;
+      if (typeof textItem.str === "string" && textItem.str.length > 0) {
+        parts.push(textItem.str);
       }
-
-      console.log(
-        `[PDF Parser] (LM Studio) Parsed but got very little text from ${fileName} (length=${cleaned.length}), will try fallbacks`,
-      );
-      return {
-        success: false,
-        reason: "pdf.lmstudio-empty",
-        details: `length=${cleaned.length}`,
-      };
-    } catch (error) {
-      const isWebSocketError =
-        error instanceof Error &&
-        (error.message.includes("WebSocket") || error.message.includes("connection closed"));
-
-      if (isWebSocketError && attempt < maxRetries) {
-        console.warn(
-          `[PDF Parser] (LM Studio) WebSocket error on ${fileName}, retrying (${attempt}/${maxRetries})...`,
-        );
-        await new Promise((resolve) => setTimeout(resolve, 1000 * attempt));
-        continue;
-      }
-
-      console.error(`[PDF Parser] (LM Studio) Error parsing PDF file ${filePath}:`, error);
-      return {
-        success: false,
-        reason: "pdf.lmstudio-error",
-        details: error instanceof Error ? error.message : String(error),
-      };
     }
   }
+  return parts.join(" ");
+}
 
-  return {
-    success: false,
-    reason: "pdf.lmstudio-error",
-    details: "Exceeded retry attempts",
-  };
+async function tryPdfJsText(filePath: string): Promise<StageResult> {
+  const fileName = filePath.split("/").pop() || filePath;
+  let pdfDocument: PdfJsDocument | null = null;
+
+  try {
+    const pdfjsLib = await getPdfjsLib();
+    const data = new Uint8Array(await fs.promises.readFile(filePath));
+    pdfDocument = await pdfjsLib
+      .getDocument({ data, verbosity: pdfjsLib.VerbosityLevel.ERRORS })
+      .promise;
+
+    const textParts: string[] = [];
+    for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber++) {
+      const page = await pdfDocument.getPage(pageNumber);
+      try {
+        const content = await page.getTextContent();
+        const pageText = pageTextFromContent(content.items);
+        if (pageText.length > 0) {
+          textParts.push(pageText);
+        }
+      } finally {
+        await page.cleanup();
+      }
+    }
+
+    const cleaned = cleanText(textParts.join("\n"));
+    if (cleaned.length >= MIN_TEXT_LENGTH) {
+      console.log(`[PDF Parser] (pdfjs) Successfully extracted text from ${fileName}`);
+      return {
+        success: true,
+        text: cleaned,
+        stage: "pdfjs",
+      };
+    }
+
+    console.log(
+      `[PDF Parser] (pdfjs) Very little or no text extracted from ${fileName} (length=${cleaned.length})`,
+    );
+    return {
+      success: false,
+      reason: "pdf.pdfjs-empty",
+      details: `length=${cleaned.length}`,
+    };
+  } catch (error) {
+    console.error(`[PDF Parser] (pdfjs) Error parsing PDF file ${filePath}:`, error);
+    return {
+      success: false,
+      reason: "pdf.pdfjs-error",
+      details: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    if (pdfDocument !== null && typeof pdfDocument.destroy === "function") {
+      try {
+        await pdfDocument.destroy();
+      } catch (destroyError) {
+        console.warn(
+          `[PDF Parser] (pdfjs) Failed to close PDF document ${fileName}:`,
+          destroyError instanceof Error ? destroyError.message : destroyError,
+        );
+      }
+    }
+  }
 }
 
 async function tryPdfParse(filePath: string): Promise<StageResult> {
@@ -170,7 +200,7 @@ async function tryPdfParse(filePath: string): Promise<StageResult> {
 async function tryOcrWithPdfJs(filePath: string): Promise<StageResult> {
   const fileName = filePath.split("/").pop() || filePath;
 
-  let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
+  let worker: OcrWorker | null = null;
   try {
     const pdfjsLib = await getPdfjsLib();
     const data = new Uint8Array(await fs.promises.readFile(filePath));
@@ -185,7 +215,7 @@ async function tryOcrWithPdfJs(filePath: string): Promise<StageResult> {
       `[PDF Parser] (OCR) Starting OCR for ${fileName} - pages 1 to ${maxPages} (of ${numPages})`,
     );
 
-    worker = await createWorker("eng");
+    worker = await createOcrWorker();
     const textParts: string[] = [];
     let renderErrors = 0;
     let processedImages = 0;
@@ -225,7 +255,7 @@ async function tryOcrWithPdfJs(filePath: string): Promise<StageResult> {
               // worker already dead, ignore
             }
             try {
-              worker = await createWorker("eng");
+              worker = await createOcrWorker();
             } catch (recreateError) {
               console.error(
                 `[PDF Parser] (OCR) Failed to recreate OCR worker, aborting OCR for ${fileName}`,
@@ -466,35 +496,31 @@ function convertImageDataToPng(
 
 /**
  * Parse PDF files with a multi-stage strategy:
- * 1. Use LM Studio's built-in document parser (fast, server-side, may include OCR)
- * 2. Fallback to local pdf-parse for text-based PDFs
+ * 1. Local PDF.js text extraction (avoids LM Studio parser crashes)
+ * 2. Local pdf-parse fallback for PDFs PDF.js cannot read
  * 3. If still no text and OCR is enabled, fallback to PDF.js + Tesseract OCR
  */
 export async function parsePDF(
   filePath: string,
-  client: LMStudioClient,
   enableOCR: boolean,
 ): Promise<PdfParserResult> {
   const fileName = filePath.split("/").pop() || filePath;
 
-  // 1) LM Studio parser
-  const lmStudioResult = await tryLmStudioParser(filePath, client);
-  if (lmStudioResult.success) {
-    return lmStudioResult;
+  const pdfJsResult = await tryPdfJsText(filePath);
+  if (pdfJsResult.success) {
+    return pdfJsResult;
   }
-  let lastFailure: PdfParserFailure = lmStudioResult;
 
-  // 2) Local pdf-parse fallback
   const pdfParseResult = await tryPdfParse(filePath);
   if (pdfParseResult.success) {
     return pdfParseResult;
   }
-  lastFailure = pdfParseResult;
+  const lastFailure: PdfParserFailure =
+    pdfParseResult.reason === "pdf.pdfparse-empty" ? pdfJsResult : pdfParseResult;
 
-  // 3) OCR fallback (only if enabled)
   if (!enableOCR) {
     console.log(
-      `[PDF Parser] (OCR) Enable OCR is off, skipping OCR fallback for ${fileName} after other methods returned no text`,
+      `[PDF Parser] (OCR) Enable OCR is off, skipping OCR fallback for ${fileName} after local PDF parsers returned no text`,
     );
     return {
       success: false,
@@ -504,7 +530,7 @@ export async function parsePDF(
   }
 
   console.log(
-    `[PDF Parser] (OCR) No text extracted from ${fileName} with LM Studio or pdf-parse, attempting OCR...`,
+    `[PDF Parser] (OCR) No text extracted from ${fileName} with local PDF parsers, attempting OCR...`,
   );
 
   const ocrResult = await tryOcrWithPdfJs(filePath);

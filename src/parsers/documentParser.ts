@@ -87,11 +87,7 @@ export async function parseDocument(
     }
 
     if (ext === ".pdf") {
-      if (!client) {
-        console.warn(`[Parser] No LM Studio client available for PDF parsing: ${fileName}`);
-        return { success: false, reason: "pdf.missing-client" };
-      }
-      const pdfResult = await parsePDF(filePath, client, enableOCR);
+      const pdfResult = await parsePDF(filePath, enableOCR);
       if (pdfResult.success) {
         return buildSuccess(pdfResult.text);
       }

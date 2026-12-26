@@ -1,7 +1,13 @@
 import PQueue from "p-queue";
 import * as fs from "fs";
 import * as path from "path";
-import { scanDirectory, type ScannedFile, type ExcludedFileInfo } from "./fileScanner";
+import {
+  scanDirectoryDetailed,
+  isPathInsideRoot,
+  type ScannedFile,
+  type ExcludedFileInfo,
+  type ScanDirectoryResult,
+} from "./fileScanner";
 import { parseDocument, type ParseFailureReason } from "../parsers/documentParser";
 import { VectorStore, type DocumentChunk } from "../vectorstore/vectorStore";
 import { chunkText } from "../utils/textChunker";
@@ -30,6 +36,7 @@ export interface IndexingResult {
   skippedFiles: number;
   updatedFiles: number;
   newFiles: number;
+  removedFiles: number;
 }
 
 type FileIndexOutcome =
@@ -124,7 +131,7 @@ export class IndexManager {
             }
           : undefined;
 
-      const files = await scanDirectory(
+      const scanResult = await scanDirectoryDetailed(
         documentsDirs,
         (scanned, found) => {
           if (onProgress) {
@@ -142,6 +149,7 @@ export class IndexManager {
           onExcludedFile,
         },
       );
+      const files = scanResult.files;
 
       if (
         onProgress &&
@@ -158,11 +166,14 @@ export class IndexManager {
 
       this.options.abortSignal?.throwIfAborted();
 
+      const removedFiles = await this.removeDeletedSourceFiles(scanResult, fileInventory);
+
       console.log(
         `Found ${files.length} files to process` +
           (excludedByPattern > 0
             ? ` (${excludedByPattern} excluded by exclude patterns)`
-            : ""),
+            : "") +
+          (removedFiles > 0 ? `; removed ${removedFiles} deleted source file(s)` : ""),
       );
 
       // Step 2: Index files
@@ -259,6 +270,8 @@ export class IndexManager {
         abortSignal.removeEventListener("abort", onAbort);
       }
 
+      await vectorStore.writeChunkNewlines();
+
       if (onProgress) {
         onProgress({
           totalFiles: files.length,
@@ -279,10 +292,11 @@ export class IndexManager {
         skippedFiles: skippedCount,
         updatedFiles: updatedCount,
         newFiles: newCount,
+        removedFiles,
       });
 
       console.log(
-        `Indexing complete: ${successCount}/${files.length} files successfully indexed (${failCount} failed, skipped=${skippedCount}, updated=${updatedCount}, new=${newCount})` +
+        `Indexing complete: ${successCount}/${files.length} files successfully indexed (${failCount} failed, skipped=${skippedCount}, updated=${updatedCount}, new=${newCount}, removed=${removedFiles})` +
           (excludedByPattern > 0 ? `; excluded by pattern=${excludedByPattern}` : ""),
       );
       
@@ -293,6 +307,7 @@ export class IndexManager {
         skippedFiles: skippedCount,
         updatedFiles: updatedCount,
         newFiles: newCount,
+        removedFiles,
       };
     } catch (error) {
       console.error("Error during indexing:", error);
@@ -307,6 +322,56 @@ export class IndexManager {
       }
       throw error;
     }
+  }
+
+  /**
+   * Drop indexed chunks for source files that disappeared from successfully scanned roots.
+   * Unavailable roots, scan errors, and exclude-pattern matches are left untouched.
+   */
+  private async removeDeletedSourceFiles(
+    scanResult: ScanDirectoryResult,
+    fileInventory: Map<string, Set<string>>,
+  ): Promise<number> {
+    const pruneRoots = scanResult.successfullyScannedRoots.filter(
+      (rootPath) => !scanResult.rootsWithScanErrors.includes(rootPath),
+    );
+    if (pruneRoots.length === 0 || fileInventory.size === 0) {
+      return 0;
+    }
+
+    const keptPaths = new Set<string>();
+    for (const file of scanResult.files) {
+      keptPaths.add(path.resolve(file.path));
+    }
+    for (const excludedPath of scanResult.excludedFilePaths) {
+      keptPaths.add(path.resolve(excludedPath));
+    }
+
+    const deletedPaths: string[] = [];
+    for (const indexedPath of fileInventory.keys()) {
+      const resolvedIndexedPath = path.resolve(indexedPath);
+      if (keptPaths.has(resolvedIndexedPath)) {
+        continue;
+      }
+      const underPruneRoot = pruneRoots.some((rootPath) =>
+        isPathInsideRoot(resolvedIndexedPath, rootPath),
+      );
+      if (underPruneRoot) {
+        deletedPaths.push(indexedPath);
+      }
+    }
+
+    if (deletedPaths.length === 0) {
+      return 0;
+    }
+
+    await this.options.vectorStore.deleteByFilePaths(deletedPaths);
+    for (const deletedPath of deletedPaths) {
+      fileInventory.delete(deletedPath);
+      await this.failedFileRegistry.clearFailure(deletedPath);
+      console.log(`Removed deleted source from vector store: ${deletedPath}`);
+    }
+    return deletedPaths.length;
   }
 
   /**

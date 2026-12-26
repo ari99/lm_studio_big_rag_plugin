@@ -104,6 +104,7 @@ export async function runIndexingJob({
     `• Skipped (unchanged): ${indexingResult.skippedFiles}\n` +
     `• Updated existing files: ${indexingResult.updatedFiles}\n` +
     `• New files added: ${indexingResult.newFiles}\n` +
+    `• Deleted files removed: ${indexingResult.removedFiles}\n` +
     `• Chunks in store: ${stats.totalChunks}\n` +
     `• Unique files in store: ${stats.uniqueFiles}`;
 
