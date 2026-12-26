@@ -6,10 +6,11 @@ import { parseDocumentPaths } from "./utils/documentPaths";
 import { readToolsPluginSettings } from "./utils/effectivePluginConfig";
 
 export async function provideTools(ctl: ToolsProviderController): Promise<Tool[]> {
+  const pluginSettings = readToolsPluginSettings(ctl);
   const searchTool = tool({
     name: "big_rag_search",
     description:
-      "Search the Big RAG indexed document collection for passages relevant to a query. " +
+      "Search the Big RAG indexed document collection for citations relevant to a query. " +
       "Returns matching text snippets with file names and similarity scores.",
     parameters: {
       query: z.string().describe("Natural-language search query"),
@@ -19,9 +20,21 @@ export async function provideTools(ctl: ToolsProviderController): Promise<Tool[]
         .min(1)
         .max(20)
         .optional()
-        .describe("Maximum passages to return (defaults to plugin Retrieval Limit setting)"),
+        .describe(`Maximum citations to return (defaults to ${pluginSettings.retrievalLimit})`),
+      includePathPattern: z
+        .string()
+        .optional()
+        .describe(
+          "Glob patterns (comma/newline separated) matched against each file path; only matching files are searched. Examples: **/docs/**, *.md",
+        ),
+      excludePathPattern: z
+        .string()
+        .optional()
+        .describe(
+          "Glob patterns (comma/newline separated) matched against each file path; matching files are excluded from search. Examples: **/archive/**, *.tmp",
+        ),
     },
-    implementation: async ({ query, limit }, { signal, status }) => {
+    implementation: async ({ query, limit, includePathPattern, excludePathPattern }, { signal, status }) => {
       status("Searching indexed documents…");
 
       const pluginSettings = readToolsPluginSettings(ctl);
@@ -51,6 +64,8 @@ export async function provideTools(ctl: ToolsProviderController): Promise<Tool[]
         retrievalLimit,
         retrievalThreshold,
         abortSignal: signal,
+        includePathPattern,
+        excludePathPattern,
       });
 
       if (!result.ok) {

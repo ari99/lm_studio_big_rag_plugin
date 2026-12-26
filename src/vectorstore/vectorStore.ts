@@ -164,12 +164,14 @@ export class VectorStore {
   }
 
   /**
-   * Search: query each shard in turn, merge results, sort by score, filter by threshold, return top limit.
+   * Search: query each shard in turn, merge results, sort by score, filter by threshold
+   * and optional path filter (applied to chunk filePath metadata), return top limit.
    */
   async search(
     queryVector: number[],
     limit: number = 5,
     threshold: number = 0.5,
+    pathFilter?: (filePath: string) => boolean,
   ): Promise<SearchResult[]> {
     const merged: SearchResult[] = [];
     for (const dir of this.shardDirs) {
@@ -196,6 +198,7 @@ export class VectorStore {
     }
     return merged
       .filter((r) => r.score >= threshold)
+      .filter((r) => !pathFilter || pathFilter(r.filePath))
       .sort((a, b) => b.score - a.score)
       .slice(0, limit);
   }

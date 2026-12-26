@@ -1,4 +1,5 @@
 import * as path from "path";
+import { minimatch } from "minimatch";
 import { type LMStudioClient } from "@lmstudio/sdk";
 import { resolveEmbeddingModelId } from "../config";
 import { VectorStore, type SearchResult } from "../vectorstore/vectorStore";
@@ -104,13 +105,13 @@ export interface RagContextBlocks {
 export function formatRagContext(passages: RetrievedPassage[]): RagContextBlocks {
   let ragContextFull = "";
   let ragContextPreview = "";
-  const prefix = "The following passages were found in your indexed documents:\n\n";
+  const prefix = "The following citations were found in indexed documents:\n\n";
   ragContextFull += prefix;
   ragContextPreview += prefix;
 
   let citationNumber = 1;
   for (const passage of passages) {
-    const fileName = path.basename(passage.filePath);
+    const fileName = passage.filePath;
     const ocrLabel = passage.metadata.OCR === true ? ", OCR" : "";
     const citationLabel =
       `Citation ${citationNumber} (from ${fileName}${ocrLabel}, score: ${passage.score.toFixed(3)}): `;
@@ -137,6 +138,37 @@ function mapSearchResults(results: SearchResult[]): RetrievedPassage[] {
   }));
 }
 
+const PATH_PATTERN_OPTS = {
+  dot: true,
+  matchBase: true,
+  windowsPathsNoEscape: true,
+} as const;
+
+function parsePathPatterns(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw.split(/[,;\n]/).map((p) => p.trim()).filter((p) => p.length > 0);
+}
+
+/** Glob filter over chunk filePath metadata; patterns are comma/semicolon/newline separated. */
+function compilePathFilter(
+  includePattern: string | undefined,
+  excludePattern: string | undefined,
+): ((filePath: string) => boolean) | undefined {
+  const includes = parsePathPatterns(includePattern);
+  const excludes = parsePathPatterns(excludePattern);
+  if (includes.length === 0 && excludes.length === 0) return undefined;
+
+  const matchesAny = (posixPath: string, patterns: string[]): boolean =>
+    patterns.some((p) => minimatch(posixPath, p.replace(/\\/g, "/"), PATH_PATTERN_OPTS));
+
+  return (filePath: string): boolean => {
+    const posixPath = filePath.split(path.sep).join("/");
+    if (matchesAny(posixPath, excludes)) return false;
+    if (includes.length > 0) return matchesAny(posixPath, includes);
+    return true;
+  };
+}
+
 export interface RetrievePassagesParams {
   client: LMStudioClient;
   vectorStoreDir: string;
@@ -145,6 +177,8 @@ export interface RetrievePassagesParams {
   retrievalLimit: number;
   retrievalThreshold: number;
   abortSignal?: AbortSignal;
+  includePathPattern?: string;
+  excludePathPattern?: string;
 }
 
 export type RetrievePassagesResult =
@@ -167,11 +201,15 @@ export async function retrievePassages(
     retrievalLimit,
     retrievalThreshold,
     abortSignal,
+    includePathPattern,
+    excludePathPattern,
   } = params;
 
   const resolvedModelId = resolveEmbeddingModelId(embeddingModelId);
   const resolvedStoreDir = path.resolve(vectorStoreDir);
   throwIfAborted(abortSignal);
+
+  const pathFilter = compilePathFilter(includePathPattern, excludePathPattern);
 
   const store = await ensureVectorStore(resolvedStoreDir);
   const stats = await store.getStats();
@@ -219,6 +257,7 @@ export async function retrievePassages(
     queryEmbeddingResult.embedding,
     retrievalLimit,
     retrievalThreshold,
+    pathFilter,
   );
 
   if (results.length > 0) {
