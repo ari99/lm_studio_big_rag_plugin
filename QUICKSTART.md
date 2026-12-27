@@ -38,7 +38,7 @@ This will start the plugin and register it with LM Studio.
 
 1. Open LM Studio and open a **Chat**
 2. Right sidebar → **Integrations** tab (hammer icon) — **not** Settings → Integrations
-3. Enable **Big RAG** (`mindstudio/big-rag`) in the list
+3. Enable **Big RAG** (`dimag0g/big-rag`) in the list
 4. **Expand** the plugin row to show config fields at the bottom of the sidebar
 5. Fill in the fields (Documents Directory, Vector Store Directory, etc.)
 

@@ -1,9 +1,8 @@
 {
   "type": "plugin",
   "runner": "node",
-  "owner": "mindstudio",
+  "owner": "dimag0g",
   "name": "big-rag",
   "revision": 1,
-  "description": "Hosted at https://github.com/ari99/lm_studio_big_rag_plugin"
+  "description": "Hosted at https://github.com/dimag0g/lm_studio_big_rag_plugin"
 }
-

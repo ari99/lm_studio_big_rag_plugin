@@ -1,13 +1,11 @@
 # Big RAG Plugin for LM Studio
 
-A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can index and search through gigabytes or even terabytes (not tested) of document data. Hosted here: [ari99/lm_studio_big_rag_plugin](https://github.com/ari99/lm_studio_big_rag_plugin) on GitHub.
+A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can index and search through documents and code. It's a fork of [ari99/lm_studio_big_rag_plugin](https://github.com/ari99/lm_studio_big_rag_plugin).
 
 [![build-test](https://github.com/dimag0g/lm_studio_big_rag_plugin/actions/workflows/ci.yml/badge.svg?branch=main&job=build-test)](https://github.com/dimag0g/lm_studio_big_rag_plugin/actions/workflows/ci.yml)
 
 ## Features
 
-- **Massive Scale**: Designed to handle large document collections (GB to TB scale)
-- **Deep Directory Scanning**: Recursively scans all subdirectories
 - **Multiple File Formats**: Built-in support for PDF, EPUB, HTML, Markdown, plain text, images (OCR), and more
 - **User-defined extensions**: Index extra plain-text types (e.g. `.java`, `.py`, `.rs`) via the **Additional plain-text extensions** setting
 - **OCR Support**: Optional OCR for image files using Tesseract
@@ -15,7 +13,6 @@ A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can in
 - **Incremental Indexing**: Automatically detects and skips already-indexed files
 - **Rescan cleanup**: Removes embeddings for files absent from the scan, including excluded files and files under unavailable roots
 - **Concurrent Processing**: Configurable concurrency for optimal performance
-- **Persistent Storage**: Vector embeddings are stored locally and persist across sessions
 
 ## Supported File Types
 
@@ -104,12 +101,12 @@ Then choose one of the following:
 | Goal | Command | Plugin id for REST |
 |------|---------|-------------------|
 | **Dev** (hot reload, chat UI) | `npm run dev` | Use installed copy for REST (see below) |
-| **Local install** (REST + chat) | `lms dev --install -y` | `mindstudio/big-rag` |
-| **Publish to Hub** | `lms login` then `lms push -y` | `mindstudio/big-rag` |
+| **Local install** (REST + chat) | `lms dev --install -y` | `dimag0g/big-rag` |
+| **Publish to Hub** | `lms login` then `lms push -y` | `dimag0g/big-rag` |
 
 After code changes: `npm run build` then re-run `npm run dev`, `lms dev --install -y`, or `lms push -y`.
 
-Hub page: [lmstudio.ai/mindstudio/big-rag](https://lmstudio.ai/mindstudio/big-rag)
+Hub page: [lmstudio.ai/dimag0g/big-rag](https://lmstudio.ai/dimag0g/big-rag)
 
 ## Manual testing
 
@@ -209,7 +206,7 @@ Big RAG registers a **prompt preprocessor** (automatic RAG in chat) and a **tool
 ### Prerequisites
 
 1. LM Studio app open with local server enabled (`http://localhost:1234`).
-2. Plugin **installed** locally or from Hub — REST requires id `"mindstudio/big-rag"` (`owner/name` from `manifest.json`). The dev id (`dev/mindstudio/big-rag` from `npm run dev`) works in chat UI but **not** in REST.
+2. Plugin **installed** locally or from Hub — REST requires id `"dimag0g/big-rag"` (`owner/name` from `manifest.json`). The dev id (`dev/dimag0g/big-rag` from `npm run dev`) works in chat UI but **not** in REST.
 3. Install/update: `npm run build && lms dev --install -y` (local) or `lms push -y` (Hub).
 4. LM Studio **Server Settings**: enable **Allow calling servers from mcp.json** (required for plugin integrations).
 5. If API auth is on: create a token and pass `Authorization: Bearer $LM_API_TOKEN` ([docs](https://lmstudio.ai/docs/developer/core/authentication)).
@@ -244,7 +241,7 @@ curl -s http://127.0.0.1:1234/api/v1/chat \
     "input": "Call big_rag_index_status and report totalChunks.",
     "integrations": [{
       "type": "plugin",
-      "id": "mindstudio/big-rag",
+      "id": "dimag0g/big-rag",
       "allowed_tools": ["big_rag_index_status"]
     }],
     "temperature": 0
@@ -262,7 +259,7 @@ curl -s http://127.0.0.1:1234/api/v1/chat \
     "input": "Use big_rag_search to find content about rifle cleaning. Use limit 3.",
     "integrations": [{
       "type": "plugin",
-      "id": "mindstudio/big-rag",
+      "id": "dimag0g/big-rag",
       "allowed_tools": ["big_rag_search"]
     }],
     "temperature": 0
@@ -280,7 +277,7 @@ curl -s http://127.0.0.1:1234/api/v1/chat \
     "input": "What does the documentation say about rifling?",
     "integrations": [{
       "type": "plugin",
-      "id": "mindstudio/big-rag"
+      "id": "dimag0g/big-rag"
     }],
     "temperature": 0
   }' | python3 -m json.tool
@@ -396,7 +393,7 @@ Larger **Chunk Size** (1024) and default retrieval settings work well for manual
 
 - Configure **both** paths in the **chat Integrations sidebar**, then send **one chat message** to sync to `~/.lmstudio/big-rag-tools-config.json`.
 - Or set `BIG_RAG_DOCS_DIR` and `BIG_RAG_DB_DIR` on the LM Studio process.
-- Ensure REST uses `"mindstudio/big-rag"` and the plugin is installed (`lms dev --install -y`).
+- Ensure REST uses `"dimag0g/big-rag"` and the plugin is installed (`lms dev --install -y`).
 - `big_rag_index_status` only requires the **vector store** path; `big_rag_search` needs a usable index (indexing still needs the documents path).
 
 ### REST: `tool_format_generation_error`
@@ -510,7 +507,7 @@ See **Manual testing** at the top of this README. Summary:
 
 - `npm test` — unit tests (extensions, parsers, retrieval helpers)
 - `npm run dev` + LM Studio chat — E2E UI (dev plugin)
-- `npm run build && lms dev --install -y` + curl to `/api/v1/chat` — E2E REST (installed plugin id `mindstudio/big-rag`; config synced via chat message or env vars)
+- `npm run build && lms dev --install -y` + curl to `/api/v1/chat` — E2E REST (installed plugin id `dimag0g/big-rag`; config synced via chat message or env vars)
 
 ### Contributing
 
