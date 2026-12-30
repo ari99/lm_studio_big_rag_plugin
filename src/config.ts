@@ -136,7 +136,7 @@ export const configSchematics = createConfigSchematics()
     "boolean",
     {
       displayName: "Enable OCR",
-      subtitle: "Enable OCR for image files and image-based PDFs using LM Studio's built-in document parser.",
+      subtitle: "Enable OCR for image files and image-based PDFs using local Tesseract OCR.",
     },
     true,
   )
@@ -146,7 +146,7 @@ export const configSchematics = createConfigSchematics()
     {
       displayName: "Exclude filename patterns",
       subtitle:
-        "Optional. One glob per line, matched against each file path relative to Documents Directory (use /). Lines starting with # are comments. Example: *.png excludes PNGs in any folder; archive/** excludes that subtree. Does not remove chunks already in the vector store—clear or reindex to drop old data.",
+        "Optional. One glob per line, matched against each file path relative to Documents Directory (use /). Lines starting with # are comments. Example: *.png excludes PNGs in any folder; archive/** excludes that subtree. Newly excluded files keep existing chunks; deleted source files are removed on the next reindex.",
       placeholder: "*.png\n# *.jpg",
       isParagraph: true,
     },

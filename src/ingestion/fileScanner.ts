@@ -27,6 +27,14 @@ export interface ScanDirectoryOptions {
   onExcludedFile?: (info: ExcludedFileInfo) => void;
 }
 
+export interface ScanDirectoryResult {
+  files: ScannedFile[];
+  excludedFilePaths: string[];
+  successfullyScannedRoots: string[];
+  unavailableRoots: string[];
+  rootsWithScanErrors: string[];
+}
+
 /** Normalize and validate the root directory for scanning (resolves path, strips trailing slashes). */
 function normalizeRootDir(rootDir: string): string {
   return path.resolve(rootDir.trim()).replace(/[/\\]+$/, "");
@@ -34,6 +42,22 @@ function normalizeRootDir(rootDir: string): string {
 
 function toPosixRelativePath(root: string, fullPath: string): string {
   return path.relative(root, fullPath).split(path.sep).join("/");
+}
+
+/** True when `filePath` is the root itself or a descendant of `rootPath`. */
+export function isPathInsideRoot(filePath: string, rootPath: string): boolean {
+  const relativePath = path.relative(path.resolve(rootPath), path.resolve(filePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${path.sep}`) &&
+      !path.isAbsolute(relativePath))
+  );
+}
+
+function isUnavailableRootError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR" || code === "EACCES" || code === "EPERM";
 }
 
 /**
@@ -46,6 +70,19 @@ export async function scanDirectory(
   onProgress?: (current: number, total: number) => void,
   options?: ScanDirectoryOptions,
 ): Promise<ScannedFile[]> {
+  const scanResult = await scanDirectoryDetailed(rootDirs, onProgress, options);
+  return scanResult.files;
+}
+
+/**
+ * Scan document roots and report which roots were fully readable.
+ * Callers that prune missing files must ignore unavailable or incomplete roots.
+ */
+export async function scanDirectoryDetailed(
+  rootDirs: string[],
+  onProgress?: (current: number, total: number) => void,
+  options?: ScanDirectoryOptions,
+): Promise<ScanDirectoryResult> {
   const roots = rootDirs
     .map(normalizeRootDir)
     .filter((root) => root !== "");
@@ -55,6 +92,10 @@ export async function scanDirectory(
   const effectiveExtensions = buildEffectiveExtensionSet(additionalPlainTextExtensions);
 
   const files: ScannedFile[] = [];
+  const excludedFilePaths: string[] = [];
+  const successfullyScannedRoots: string[] = [];
+  const unavailableRoots: string[] = [];
+  const rootsWithScanErrors: string[] = [];
   let scannedCount = 0;
   const seenFilePaths = new Set<string>();
 
@@ -68,7 +109,11 @@ export async function scanDirectory(
     console.log(`[Scanner] Scanning ${roots.length} document root(s): ${roots.join(", ")}`);
   }
 
-  async function walk(currentDir: string, documentRoot: string): Promise<void> {
+  async function walk(
+    currentDir: string,
+    documentRoot: string,
+    rootsWithErrors: Set<string>,
+  ): Promise<void> {
     try {
       const entries = await fs.promises.readdir(currentDir, { withFileTypes: true });
 
@@ -76,7 +121,7 @@ export async function scanDirectory(
         const fullPath = path.join(currentDir, entry.name);
 
         if (entry.isDirectory()) {
-          await walk(fullPath, documentRoot);
+          await walk(fullPath, documentRoot, rootsWithErrors);
         } else if (entry.isFile()) {
           scannedCount++;
 
@@ -92,6 +137,8 @@ export async function scanDirectory(
               excludePatterns.length > 0 ? matchExcludePattern(relativePosix, excludePatterns) : null;
 
             if (matchedPattern !== null) {
+              excludedFilePaths.push(resolvedFullPath);
+              seenFilePaths.add(resolvedFullPath);
               onExcludedFile?.({ relativePath: relativePosix, pattern: matchedPattern });
             } else {
               const stats = await fs.promises.stat(fullPath);
@@ -115,6 +162,7 @@ export async function scanDirectory(
         }
       }
     } catch (error) {
+      rootsWithErrors.add(documentRoot);
       console.error(`Error scanning directory ${currentDir}:`, error);
     }
   }
@@ -122,24 +170,39 @@ export async function scanDirectory(
   for (const documentRoot of roots) {
     try {
       await fs.promises.access(documentRoot, fs.constants.R_OK);
-    } catch (err: any) {
-      if (err?.code === "ENOENT") {
+    } catch (error: unknown) {
+      if (isUnavailableRootError(error)) {
+        unavailableRoots.push(documentRoot);
+        const code = (error as NodeJS.ErrnoException).code ?? "unknown";
         console.warn(
-          `[Scanner] Documents directory does not exist, skipping: ${documentRoot}. ` +
-            "Check the path (e.g. spelling and that the folder exists).",
+          `[Scanner] Documents directory unavailable, skipping: ${documentRoot} (${code}). ` +
+            "Indexed files under this root will be kept.",
         );
         continue;
       }
-      throw err;
+      throw error;
     }
-    await walk(documentRoot, documentRoot);
+
+    const rootsWithErrors = new Set<string>();
+    await walk(documentRoot, documentRoot, rootsWithErrors);
+    if (rootsWithErrors.has(documentRoot)) {
+      rootsWithScanErrors.push(documentRoot);
+    } else {
+      successfullyScannedRoots.push(documentRoot);
+    }
   }
 
   if (onProgress) {
     onProgress(scannedCount, files.length);
   }
 
-  return files;
+  return {
+    files,
+    excludedFilePaths,
+    successfullyScannedRoots,
+    unavailableRoots,
+    rootsWithScanErrors,
+  };
 }
 
 /**

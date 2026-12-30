@@ -2,7 +2,7 @@
 
 A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can index and search through gigabytes or even terabytes (not tested) of document data. Hosted here: [ari99/lm_studio_big_rag_plugin](https://github.com/ari99/lm_studio_big_rag_plugin) on GitHub.
 
-[![build-test](https://github.com/dimag0g/lm_studio_big_rag_plugin/actions/workflows/ci.yml/badge.svg?branch=main&job=build-test)](https://github.com/dimag0g/lm_studio_big_rag_plugin/actions/workflows/ci.yml)
+[![build-test](https://github.com/ari99/lm_studio_big_rag_plugin/actions/workflows/ci.yml/badge.svg?branch=main&job=build-test)](https://github.com/ari99/lm_studio_big_rag_plugin/actions/workflows/ci.yml)
 
 ## Features
 
@@ -12,7 +12,7 @@ A powerful RAG (Retrieval-Augmented Generation) plugin for LM Studio that can in
 - **User-defined extensions**: Index extra plain-text types (e.g. `.java`, `.py`, `.rs`) via the **Additional plain-text extensions** setting
 - **OCR Support**: Optional OCR for image files using Tesseract
 - **Vector Search**: Uses Vectra with sharded indexes for efficient vector storage and retrieval (avoids single-file size limits)
-- **Incremental Indexing**: Automatically detects and skips already-indexed files
+- **Incremental Indexing**: Automatically detects and skips already-indexed files, and removes chunks for source files that were deleted
 - **Concurrent Processing**: Configurable concurrency for optimal performance
 - **Persistent Storage**: Vector embeddings are stored locally and persist across sessions
 
@@ -158,11 +158,11 @@ The plugin provides the following configuration options:
 ### Performance Settings
 
 - **Max Concurrent Files** (1-10, default: 1): Number of files to process simultaneously
-- **Enable OCR** (default: true): Enable OCR for image files and image-based PDFs using LM Studio's built-in document parser
+- **Enable OCR** (default: true): Enable OCR for image files and image-based PDFs using local Tesseract OCR
 
 ### File indexing filters
 
-- **Exclude filename patterns**: Optional globs (one per line) matched against paths relative to the Documents Directory. Example: `*.png`, `node_modules/**`, `target/**`. Applied after the extension gate; does not remove chunks already in the vector store.
+- **Exclude filename patterns**: Optional globs (one per line) matched against paths relative to the Documents Directory. Example: `*.png`, `node_modules/**`, `target/**`. Applied after the extension gate. Newly excluded files keep existing chunks. Source files deleted from disk are removed from the vector store on the next reindex. Unavailable document roots are skipped and their existing chunks are kept.
 - **Additional plain-text extensions**: See [Additional plain-text extensions](#additional-plain-text-extensions-user-configured) above. Configured in the same sidebar block; files matching listed extensions are read as UTF-8 plain text and chunked like `.txt`.
 
 CLI equivalents: `BIG_RAG_EXCLUDE_PATTERNS` and `BIG_RAG_ADDITIONAL_EXTENSIONS` (semicolon-separated for env vars).
@@ -172,6 +172,7 @@ CLI equivalents: `BIG_RAG_EXCLUDE_PATTERNS` and `BIG_RAG_ADDITIONAL_EXTENSIONS` 
 - **Manual Reindex Trigger** (toggle): Turn ON, then send a chat message to run indexing. It does **not** auto-reset — turn it OFF again when finished, or every subsequent chat with the plugin enabled will reindex.
 - **Skip Previously Indexed Files** (default: true): When Manual Reindex is on, skip unchanged files (hash match). Turn this OFF for a full rebuild of every file.
 - **Automatic First-Run**: If the vector store is empty, the plugin automatically indexes the configured documents the first time any chat message is processed—no manual input is required.
+- **Deleted files**: A reindex removes vector-store chunks for files that no longer exist under a successfully scanned Documents Directory. Missing or unreadable roots do not trigger that cleanup.
 
 ## Usage
 
@@ -517,7 +518,7 @@ ISC
 - Built using the LM Studio SDK
 - Uses Vectra for vector storage (sharded indexes)
 - OCR powered by Tesseract.js
-- PDF parsing via pdf-parse
+- PDF parsing via PDF.js, with pdf-parse as a local fallback
 - EPUB parsing via epub2
 - HTML parsing via cheerio
 

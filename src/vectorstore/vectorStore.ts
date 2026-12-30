@@ -36,6 +36,54 @@ type ChunkMetadata = {
   [key: string]: any;
 };
 
+type VectraIndexFile = {
+  items?: unknown[];
+  [key: string]: unknown;
+};
+
+/**
+ * Rewrite a Vectra index so each chunk/item sits on its own line.
+ * The file stays valid JSON and grows only by the added newline characters.
+ */
+export function formatVectraIndexWithChunkNewlines(rawJson: string): string {
+  const parsed = JSON.parse(rawJson) as VectraIndexFile;
+  const items = Array.isArray(parsed.items) ? parsed.items : [];
+  const rest: Record<string, unknown> = { ...parsed };
+  delete rest.items;
+  const restJson = JSON.stringify(rest);
+  const itemLines = items.map((item) => JSON.stringify(item)).join(",\n");
+  if (restJson === "{}") {
+    return `{"items":[\n${itemLines}\n]}\n`;
+  }
+  return `${restJson.slice(0, -1)},"items":[\n${itemLines}\n]}\n`;
+}
+
+async function writeShardIndexWithChunkNewlines(indexPath: string): Promise<void> {
+  let rawJson: string;
+  try {
+    rawJson = await fs.readFile(indexPath, "utf8");
+  } catch (error: unknown) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      return;
+    }
+    throw error;
+  }
+
+  if (rawJson.includes("\n") && rawJson.includes('"items":[\n')) {
+    return;
+  }
+
+  const formatted = formatVectraIndexWithChunkNewlines(rawJson);
+  const tempPath = `${indexPath}.newline.tmp`;
+  try {
+    await fs.writeFile(tempPath, formatted, "utf8");
+    await fs.rename(tempPath, indexPath);
+  } finally {
+    await fs.rm(tempPath, { force: true });
+  }
+}
+
 export class VectorStore {
   private dbPath: string;
   private shardDirs: string[] = [];
@@ -95,6 +143,7 @@ export class VectorStore {
       const items = await this.activeShard.listItems();
       this.activeShardCount = items.length;
     }
+    await this.writeChunkNewlines();
     console.log("Vector store initialized successfully");
   }
 
@@ -206,6 +255,30 @@ export class VectorStore {
   }
 
   /**
+   * Delete all chunks for the given source paths across all shards.
+   */
+  async deleteByFilePaths(filePaths: string[]): Promise<void> {
+    if (filePaths.length === 0) {
+      return;
+    }
+    const resolvedPaths = new Set(filePaths.map((filePath) => path.resolve(filePath)));
+    return this.deleteChunksMatching(
+      (metadata: ChunkMetadata): boolean => {
+        const itemPath = metadata.filePath ?? "";
+        if (itemPath === "") {
+          return false;
+        }
+        try {
+          return resolvedPaths.has(path.resolve(itemPath));
+        } catch {
+          return resolvedPaths.has(itemPath);
+        }
+      },
+      `${filePaths.length} deleted source file path(s)`,
+    );
+  }
+
+  /**
    * Delete chunks for a source path whose fileHash is not `keepFileHash`.
    * Used after a successful add so a failed write cannot wipe the prior index.
    */
@@ -244,7 +317,10 @@ export class VectorStore {
     const lastDir = this.shardDirs[this.shardDirs.length - 1];
     this.updateMutex = this.updateMutex.then(async () => {
       for (const dir of this.shardDirs) {
-        const shard = this.openShard(dir);
+        // Use the live active shard so later writes cannot resurrect deleted items
+        // from a stale in-memory copy of index.json.
+        const shard =
+          dir === lastDir && this.activeShard !== null ? this.activeShard : this.openShard(dir);
         const items = await shard.listItems();
         const toDelete = items.filter((item) => {
           const metadata = item.metadata as ChunkMetadata | undefined;
@@ -256,7 +332,7 @@ export class VectorStore {
             await shard.deleteItem(item.id);
           }
           await shard.endUpdate();
-          if (dir === lastDir && this.activeShard) {
+          if (dir === lastDir && this.activeShard !== null) {
             this.activeShardCount = (await this.activeShard.listItems()).length;
           }
         }
@@ -326,9 +402,24 @@ export class VectorStore {
   }
 
   /**
-   * Release the active shard reference.
+   * Rewrite shard index files so each stored chunk is on its own line.
+   * Safe to call after Vectra writes compact JSON.
+   */
+  async writeChunkNewlines(): Promise<void> {
+    this.updateMutex = this.updateMutex.then(async () => {
+      for (const dir of this.shardDirs) {
+        const indexPath = path.join(this.dbPath, dir, "index.json");
+        await writeShardIndexWithChunkNewlines(indexPath);
+      }
+    });
+    return this.updateMutex;
+  }
+
+  /**
+   * Format shard files, then release the active shard reference.
    */
   async close(): Promise<void> {
+    await this.writeChunkNewlines();
     this.activeShard = null;
   }
 }
