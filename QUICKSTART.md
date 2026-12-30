@@ -5,7 +5,7 @@ Get up and running with the Big RAG Plugin in 5 minutes.
 ## Prerequisites
 
 - LM Studio installed
-- Node.js 18+ and npm
+- Node.js 20+ and npm
 - An embedding model downloaded in LM Studio (e.g., `nomic-ai/nomic-embed-text-v1.5-GGUF`)
 - An LLM model for chat
 
